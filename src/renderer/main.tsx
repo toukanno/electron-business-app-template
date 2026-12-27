@@ -207,15 +207,25 @@ function App(): React.JSX.Element {
       }
 
       await refreshDashboard();
-      if ((result.errors?.length ?? 0) > 0) {
-        setStatusMessage(`Excelを${result.importedCount ?? 0}件取り込みました（エラー${result.errors?.length ?? 0}件）。`);
+      const errors = result.errors ?? [];
+      if (errors.length > 0) {
+        // どの行を直せばよいか分かるよう、先頭の数件は内容も表示する
+        const shown = errors.slice(0, 3);
+        const rest = errors.length - shown.length;
+        setStatusMessage([
+          `Excelを${result.importedCount ?? 0}件取り込みました（エラー${errors.length}件）。`,
+          ...shown,
+          ...(rest > 0 ? [`ほか${rest}件`] : [])
+        ].join("\n"));
         return;
       }
 
       setStatusMessage(`Excelを${result.importedCount ?? 0}件取り込みました。`);
     } catch (error) {
       console.error(error);
-      setStatusMessage("ファイル取込に失敗しました。");
+      // Electron が付ける「Error invoking remote method ...」を除き、原因（何行目か等）を表示する
+      const detail = error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "") : "";
+      setStatusMessage(detail || "ファイル取込に失敗しました。");
     }
   }
 
@@ -319,7 +329,7 @@ function App(): React.JSX.Element {
             </Panel>
 
             <Panel title="アクティビティ" subtitle="最新の処理結果を表示します。">
-              <div className="rounded-3xl border border-emerald-400/20 bg-emerald-400/10 p-4 text-sm leading-7 text-emerald-100">
+              <div className="rounded-3xl border border-emerald-400/20 bg-emerald-400/10 whitespace-pre-line break-words p-4 text-sm leading-7 text-emerald-100">
                 {statusMessage || "操作メッセージはここに表示されます。"}
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3">
