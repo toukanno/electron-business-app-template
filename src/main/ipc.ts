@@ -98,50 +98,82 @@ function parseSpreadsheetXml(content: string): string[][] {
 
 export function parseCsv(content: string): string[][] {
   const rows: string[][] = [];
-  const lines = content.split(/\r?\n/);
+  let cells: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  // 行に何か書かれていたか（空行を読み飛ばすため）
+  let rowHasContent = false;
 
-  for (const line of lines) {
-    if (line.length === 0) continue;
-
-    const cells: string[] = [];
-    let current = "";
-    let inQuotes = false;
-    let i = 0;
-
-    while (i < line.length) {
-      const char = line[i]!;
-      if (inQuotes) {
-        if (char === '"') {
-          if (i + 1 < line.length && line[i + 1] === '"') {
-            current += '"';
-            i += 2;
-          } else {
-            inQuotes = false;
-            i += 1;
-          }
-        } else {
-          current += char;
-          i += 1;
-        }
-      } else {
-        if (char === '"') {
-          inQuotes = true;
-          i += 1;
-        } else if (char === ',') {
-          cells.push(current.trim());
-          current = "";
-          i += 1;
-        } else {
-          current += char;
-          i += 1;
-        }
-      }
+  const endRow = (): void => {
+    if (rowHasContent) {
+      cells.push(current.trim());
+      rows.push(cells);
     }
-    cells.push(current.trim());
-    rows.push(cells);
+    cells = [];
+    current = "";
+    rowHasContent = false;
+  };
+
+  for (let i = 0; i < content.length; i += 1) {
+    const char = content[i]!;
+
+    if (inQuotes) {
+      if (char !== '"') {
+        // 引用符の中では改行もカンマもそのままセルの値になる
+        current += char;
+      } else if (content[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inQuotes = true;
+      rowHasContent = true;
+    } else if (char === ",") {
+      cells.push(current.trim());
+      current = "";
+      rowHasContent = true;
+    } else if (char === "\n") {
+      endRow();
+    } else if (char === "\r" && content[i + 1] === "\n") {
+      // CRLF の CR は次の LF とまとめて行末として扱う
+    } else {
+      current += char;
+      rowHasContent = true;
+    }
   }
+  endRow();
 
   return rows;
+}
+
+export function importRows(database: Pick<LedgerDatabase, "saveEntry">, rows: string[][]): { importedCount: number; errors: string[] } {
+  let importedCount = 0;
+  const errors: string[] = [];
+
+  // 1行目は見出し
+  rows.slice(1).forEach((row, index) => {
+    const lineLabel = `${index + 2}行目`;
+    const entry = mapImportValues(row);
+    const validationError = validateEntry(entry);
+    if (validationError) {
+      errors.push(`${lineLabel}: ${validationError}`);
+      return;
+    }
+    try {
+      database.saveEntry(entry);
+      importedCount += 1;
+    } catch (error) {
+      // 1行の保存に失敗しても、残りの行の取込は続ける
+      errors.push(`${lineLabel}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+
+  return { importedCount, errors };
 }
 
 export function registerLedgerIpc(database: LedgerDatabase, window: BrowserWindow): void {
@@ -261,20 +293,9 @@ export function registerLedgerIpc(database: LedgerDatabase, window: BrowserWindo
       }
 
       const content = await readFile(filePath, "utf8");
-      const rows = filePath.endsWith(".xml") ? parseSpreadsheetXml(content) : parseCsv(content.replace(/^\uFEFF/, ""));
+      const rows = filePath.toLowerCase().endsWith(".xml") ? parseSpreadsheetXml(content) : parseCsv(content.replace(/^\uFEFF/, ""));
 
-      let importedCount = 0;
-      const errors: string[] = [];
-      rows.slice(1).forEach((row, index) => {
-        const entry = mapImportValues(row);
-        const validationError = validateEntry(entry);
-        if (validationError) {
-          errors.push(`${index + 2}行目: ${validationError}`);
-          return;
-        }
-        database.saveEntry(entry);
-        importedCount += 1;
-      });
+      const { importedCount, errors } = importRows(database, rows);
 
       return { canceled: false, importedCount, errors };
     } catch (error) {
