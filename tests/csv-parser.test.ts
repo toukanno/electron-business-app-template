@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { importRows, parseCsv } from "../src/main/ipc";
+import { importRows, parseAmount, parseCsv } from "../src/main/ipc";
 
 describe("parseCsv", () => {
   it("parses simple CSV rows", () => {
@@ -135,5 +135,18 @@ describe("importRows", () => {
 
     expect(result.importedCount).toBe(2);
     expect(result.errors).toEqual(["3行目: UNIQUE constraint failed"]);
+  });
+});
+
+describe("parseAmount", () => {
+  it.each([
+    ["1200", 1200], ["1,200", 1200], ["1,234,567", 1234567], ["1200円", 1200], ["1,200 円", 1200],
+    ["¥1,200", 1200], ["￥１，２００", 1200], ["１２００円", 1200], ["12.5", 12.5], ["0", 0], ["1e+21", 1e21], ["", 0], ["  ", 0]
+  ])("reads %j as %d", (value, expected) => {
+    expect(parseAmount(value)).toBe(expected);
+  });
+
+  it.each(['B"', "abc", "千二百", "1200円税込", "1,2", "12 00", "10²", "0x10", "Infinity", "1e999", "円", "¥", "-"])("rejects %j instead of returning 0", (value) => {
+    expect(parseAmount(value)).toBeNull();
   });
 });

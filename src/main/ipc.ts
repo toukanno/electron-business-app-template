@@ -36,10 +36,28 @@ function parseEntryType(value: unknown): LedgerEntryInput["entryType"] {
   return String(value ?? "").trim() === "収入" || String(value ?? "").trim() === "income" ? "income" : "expense";
 }
 
-function toNumber(value: unknown): number {
-  const normalized = String(value ?? "").trim().replaceAll(",", "");
-  const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? parsed : 0;
+const IMPORT_COLUMNS = ["伝票番号", "日付", "部門", "勘定科目", "区分", "取引先", "摘要", "金額", "税額", "備考"];
+// 画面で1行入力になっている項目（伝票番号〜摘要）の数。改行を含められるのは備考だけ
+const SINGLE_LINE_COLUMN_COUNT = 7;
+
+/**
+ * 金額・税額を数値にする。空欄は 0、数値として読めない値は null（0 に置き換えると誤った金額が黙って保存されるため）。
+ * 全角の数字・記号、先頭の ¥、末尾の 円、3桁区切りのカンマは表記の違いとして受け付ける。
+ */
+export function parseAmount(value: string): number | null {
+  const normalized = value
+    .replace(/[\uFF01-\uFF5E]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xfee0))
+    .replaceAll("\uFFE5", "\u00A5")
+    .trim();
+  if (normalized === "") {
+    return 0;
+  }
+  const digits = normalized.replace(/^\u00A5\s*/, "").replace(/\s*円$/, "");
+  if (!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(digits)) {
+    return null;
+  }
+  const parsed = Number(digits.replaceAll(",", ""));
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function mapImportValues(values: string[]): LedgerEntryInput {
@@ -51,8 +69,8 @@ function mapImportValues(values: string[]): LedgerEntryInput {
     entryType: parseEntryType(values[4] ?? ""),
     counterparty: (values[5] ?? "").trim(),
     description: (values[6] ?? "").trim(),
-    amount: toNumber(values[7] ?? "0"),
-    taxAmount: toNumber(values[8] ?? "0"),
+    amount: parseAmount(values[7] ?? "") ?? Number.NaN,
+    taxAmount: parseAmount(values[8] ?? "") ?? Number.NaN,
     notes: (values[9] ?? "").trim()
   };
 }
@@ -60,6 +78,31 @@ function mapImportValues(values: string[]): LedgerEntryInput {
 function validateEntry(entry: LedgerEntryInput): string | null {
   if (!entry.entryDate || !entry.voucherNumber || !entry.department || !entry.accountTitle || !entry.counterparty || !entry.description) {
     return "必須項目に空欄があります";
+  }
+  return null;
+}
+
+/** 列がずれた行や、引用符の閉じ忘れで次の行とつながった行を見つける。問題がなければ null */
+function validateImportValues(values: string[]): string | null {
+  if (values.slice(IMPORT_COLUMNS.length).some((value) => value.trim() !== "")) {
+    return `列が${IMPORT_COLUMNS.length}列より多くあります。カンマを含むセルは全体を引用符（"）で囲んでください`;
+  }
+  const multiLineColumn = values.slice(0, SINGLE_LINE_COLUMN_COUNT).findIndex((value) => /[\r\n]/.test(value.trim()));
+  if (multiLineColumn >= 0) {
+    return `${IMPORT_COLUMNS[multiLineColumn]}に改行が含まれています。引用符（"）の閉じ忘れで次の行とつながっている可能性があります`;
+  }
+  return null;
+}
+
+function validateAmounts(values: string[], entry: LedgerEntryInput): string | null {
+  for (const [column, amount] of [[7, entry.amount], [8, entry.taxAmount]] as const) {
+    if (Number.isNaN(amount)) {
+      const shown = (values[column] ?? "").trim().replace(/\s+/g, " ");
+      return `${IMPORT_COLUMNS[column]}「${shown.length > 20 ? `${shown.slice(0, 20)}…` : shown}」を数値として読み取れません`;
+    }
+    if (amount < 0) {
+      return `${IMPORT_COLUMNS[column]}は0以上で入力してください`;
+    }
   }
   return null;
 }
@@ -185,7 +228,7 @@ export function importRows(database: Pick<LedgerDatabase, "saveEntry">, rows: st
   rows.slice(1).forEach((row, index) => {
     const lineLabel = `${index + 2}行目`;
     const entry = mapImportValues(row);
-    const validationError = validateEntry(entry);
+    const validationError = validateImportValues(row) ?? validateEntry(entry) ?? validateAmounts(row, entry);
     if (validationError) {
       errors.push(`${lineLabel}: ${validationError}`);
       return;
