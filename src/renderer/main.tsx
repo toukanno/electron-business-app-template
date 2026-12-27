@@ -215,7 +215,9 @@ function App(): React.JSX.Element {
       setStatusMessage(`Excelを${result.importedCount ?? 0}件取り込みました。`);
     } catch (error) {
       console.error(error);
-      setStatusMessage("ファイル取込に失敗しました。");
+      // Electron が付ける「Error invoking remote method ...」を除き、原因（何行目か等）を表示する
+      const detail = error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "") : "";
+      setStatusMessage(detail || "ファイル取込に失敗しました。");
     }
   }
 

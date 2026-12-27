@@ -61,6 +61,41 @@ describe("parseCsv", () => {
     expect(parseCsv("")).toEqual([]);
     expect(parseCsv("\r\n\n")).toEqual([]);
   });
+
+  it("treats a quote in the middle of a cell as a plain character", () => {
+    expect(parseCsv('V001,5" pipe,1200\nV002,a "b" c,300\nV003,x"",400')).toEqual([
+      ["V001", '5" pipe', "1200"],
+      ["V002", 'a "b" c', "300"],
+      ["V003", 'x""', "400"]
+    ]);
+  });
+
+  it("allows whitespace around a quoted cell", () => {
+    expect(parseCsv('a, "b, c" ,d\n\t"e\nf"\t,"" ,g')).toEqual([["a", "b, c", "d"], ["e\nf", "", "g"]]);
+  });
+
+  it("handles escaped quotes at the edges of a quoted cell", () => {
+    expect(parseCsv('"""a""","""","b"""\r\n"c",d,e')).toEqual([['"a"', '"', 'b"'], ["c", "d", "e"]]);
+  });
+
+  it("keeps stray quotes within their row in CRLF files", () => {
+    expect(parseCsv('a,5"\r\n"b",c\r\n')).toEqual([["a", '5"'], ["b", "c"]]);
+  });
+
+  it("recognizes a quoted first cell after a BOM", () => {
+    expect(parseCsv('\uFEFF"a, b",c')).toEqual([["a, b", "c"]]);
+  });
+
+  it("throws with the starting line when a quoted cell is never closed", () => {
+    expect(() => parseCsv('a,b\r\n"x\r\ny",1\r\n"c,2\r\nd,3\r\n')).toThrow("CSVの4行目から始まる引用符（\"）が閉じられていません");
+    expect(() => parseCsv('a,"')).toThrow("閉じられていません");
+  });
+
+  it("throws when an unclosed cell runs into the opening quote of a later cell", () => {
+    // 2行目の閉じ忘れが3行目の引用符で閉じてしまい、行が黙って消えるケース
+    expect(() => parseCsv('a,b\nV001,"重要,100\nV002,"通常",200')).toThrow("CSVの2行目から始まる引用符（\"）の囲みが正しくありません");
+    expect(() => parseCsv('V001,"5" pipe, big",100')).toThrow("囲みが正しくありません");
+  });
 });
 
 describe("importRows", () => {

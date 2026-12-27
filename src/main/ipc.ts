@@ -96,26 +96,42 @@ function parseSpreadsheetXml(content: string): string[][] {
   });
 }
 
+/**
+ * CSV を行とセルに分ける。引用符はセルの先頭（前の空白は無視）にあるときだけ囲みの開始とみなし、
+ * セルの途中にある引用符はただの文字として残す。
+ * 囲みが壊れていると後ろの行や金額を取り違えるため、部分的な結果は返さず例外にする。
+ */
 export function parseCsv(content: string): string[][] {
   const rows: string[][] = [];
   let cells: string[] = [];
   let current = "";
   let inQuotes = false;
+  // 今のセルの囲みが閉じ終わっているか
+  let quoteClosed = false;
+  // エラー表示用の、ファイル上の行番号と囲みの開始行
+  let line = 1;
+  let quoteStartLine = 0;
   // 行に何か書かれていたか（空行を読み飛ばすため）
   let rowHasContent = false;
 
+  const endCell = (): void => {
+    cells.push(current.trim());
+    current = "";
+    quoteClosed = false;
+  };
+
   const endRow = (): void => {
     if (rowHasContent) {
-      cells.push(current.trim());
+      endCell();
       rows.push(cells);
     }
     cells = [];
-    current = "";
     rowHasContent = false;
   };
 
   for (let i = 0; i < content.length; i += 1) {
     const char = content[i]!;
+    if (char === "\n") line += 1;
 
     if (inQuotes) {
       if (char !== '"') {
@@ -126,25 +142,35 @@ export function parseCsv(content: string): string[][] {
         i += 1;
       } else {
         inQuotes = false;
+        quoteClosed = true;
       }
       continue;
     }
 
-    if (char === '"') {
-      inQuotes = true;
-      rowHasContent = true;
-    } else if (char === ",") {
-      cells.push(current.trim());
-      current = "";
+    if (char === ",") {
+      endCell();
       rowHasContent = true;
     } else if (char === "\n") {
       endRow();
     } else if (char === "\r" && content[i + 1] === "\n") {
       // CRLF の CR は次の LF とまとめて行末として扱う
+    } else if (quoteClosed) {
+      // 閉じた後に文字が続くのは、閉じ忘れや "" にしていない引用符で囲みの範囲がずれているとき
+      if (char.trim() !== "") {
+        throw new Error(`CSVの${quoteStartLine}行目から始まる引用符（"）の囲みが正しくありません。セルの中の引用符は "" と書いてください`);
+      }
+    } else if (char === '"' && current.trim() === "") {
+      inQuotes = true;
+      quoteStartLine = line;
+      current = "";
+      rowHasContent = true;
     } else {
       current += char;
       rowHasContent = true;
     }
+  }
+  if (inQuotes) {
+    throw new Error(`CSVの${quoteStartLine}行目から始まる引用符（"）が閉じられていません`);
   }
   endRow();
 
